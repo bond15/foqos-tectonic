@@ -10,6 +10,9 @@ struct ContentView: View {
     @State private var importKind: ImportKind = .project
     @State private var compactPreview = false
     @State private var showLog = false
+    @State private var focused = false
+    @State private var presentation: Presentation?
+    @State private var preview = PreviewPosition()
     @SceneStorage("workspace.split") private var split: Double = 0.50
     @SceneStorage("workspace.hideSource") private var hideSource = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -19,8 +22,10 @@ struct ContentView: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            header
-            Divider()
+            if !focused {
+                header
+                Divider()
+            }
             GeometryReader { geometry in
                 let width = geometry.size.width
                 let wide = width >= 600
@@ -30,7 +35,7 @@ struct ContentView: View {
                 let pdfWidth = wide && showingEditor ? max(0, width - editorWidth - 18) : width
 
                 VStack(spacing: 0) {
-                    if !wide {
+                    if !wide && !focused {
                         Picker("Workspace", selection: $compactPreview) {
                             Text("Source").tag(false)
                             Text("PDF").tag(true)
@@ -74,25 +79,38 @@ struct ContentView: View {
                     }
                     .coordinateSpace(name: "workspace")
                 }
+                .overlay(alignment: .bottomTrailing) {
+                    if focused { focusBar(wide: wide) }
+                }
                 .onChange(of: showingEditor) { visible in
                     if !visible { searching = false; editing = false }
                 }
             }
-            Divider()
-            HStack(spacing: 8) {
-                Image(systemName: store.compiling ? "hourglass" : "internaldrive")
-                Text(store.status).font(.caption).lineLimit(2)
-                Spacer()
-                if store.diagnostic != nil {
-                    Button("Build log") { showLog = true }
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.orange)
+            if !focused {
+                Divider()
+                HStack(spacing: 8) {
+                    Image(systemName: store.compiling ? "hourglass" : "internaldrive")
+                    Text(store.status).font(.caption).lineLimit(2).accessibilityIdentifier("buildStatus")
+                    Spacer()
+                    if store.diagnostic != nil {
+                        Button("Build log") { showLog = true }
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.orange)
+                    }
                 }
+                .padding(.horizontal, 12).padding(.vertical, 8)
             }
-            .padding(.horizontal, 12).padding(.vertical, 8)
         }
         .background(Color(uiColor: .systemBackground))
+        .statusBarHidden(focused)
+        .fullScreenCover(item: $presentation) { session in
+            Presenter(deck: session) { last in
+                presentation = nil
+                preview.seek(last)
+            }
+        }
         .onChange(of: store.project) { _ in
+            focused = false
             hideSource = false
             compactPreview = false
         }
@@ -124,6 +142,89 @@ struct ContentView: View {
                 } }
             }
         }
+    }
+
+    private func compile() {
+        searching = false
+        editing = false
+        store.compile()
+        compactPreview = true
+    }
+
+    private func toggleFocus() {
+        searching = false
+        focused.toggle()
+    }
+
+    private var focusButton: some View {
+        Button(action: toggleFocus) {
+            Image(systemName: focused ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+                .frame(minWidth: 36, minHeight: 40)
+                .contentShape(Rectangle())
+        }
+        .accessibilityLabel(focused ? "Exit focus" : "Focus mode")
+        .accessibilityIdentifier("toggleFocus")
+        .keyboardShortcut("f", modifiers: [.command, .shift])
+    }
+
+    private var hasSpread: Bool {
+        guard let page = store.pdf?.page(at: 0) else { return false }
+        let box = page.bounds(for: .cropBox)
+        return box.height > 0 && box.width / box.height > 2.1
+    }
+
+    @ViewBuilder private var presentButton: some View {
+        if hasSpread, let document = store.pdf {
+            Button {
+                editing = false
+                searching = false
+                presentation = Presentation(document: document, start: preview.index)
+            } label: {
+                Label("Present", systemImage: "play.rectangle")
+                    .font(.caption.weight(.semibold))
+                    .frame(minWidth: 38, minHeight: 40)
+                    .contentShape(Rectangle())
+            }
+            .accessibilityIdentifier("presentDeck")
+            .keyboardShortcut("p", modifiers: [.command, .shift])
+            .disabled(store.compiling)
+        }
+    }
+
+    private func focusBar(wide: Bool) -> some View {
+        HStack(spacing: 2) {
+            if store.diagnostic != nil {
+                Button { showLog = true } label: {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                        .frame(width: 38, height: 42)
+                }.accessibilityLabel("Build log")
+            }
+            if !wide {
+                Button {
+                    editing = false
+                    compactPreview.toggle()
+                } label: {
+                    Image(systemName: compactPreview ? "chevron.left.forwardslash.chevron.right" : "doc.richtext")
+                        .frame(width: 38, height: 42)
+                }.accessibilityLabel(compactPreview ? "Source" : "PDF")
+            }
+            if hasSpread {
+                presentButton.labelStyle(.iconOnly).frame(width: 38, height: 42)
+            }
+            Button(action: compile) {
+                Group {
+                    if store.compiling { ProgressView() } else { Image(systemName: "play.fill") }
+                }.frame(width: 38, height: 42)
+            }
+            .accessibilityLabel("Compile")
+            .keyboardShortcut("b", modifiers: .command)
+            .disabled(store.compiling || store.root.isEmpty)
+            focusButton
+        }
+        .padding(.horizontal, 5)
+        .background(.regularMaterial, in: Capsule())
+        .shadow(color: .black.opacity(0.13), radius: 5, y: 2)
+        .padding(10)
     }
 
     private var header: some View {
@@ -160,7 +261,9 @@ struct ContentView: View {
                     .font(.headline).lineLimit(1)
             }
             .disabled(store.compiling)
+            .accessibilityIdentifier("projectMenu")
             Spacer(minLength: 2)
+            focusButton
             if !store.selected.isEmpty {
                 Button {
                     hideSource = false
@@ -171,12 +274,7 @@ struct ContentView: View {
                 .accessibilityLabel("Find in source")
             }
             if editing { Button("Done") { searching = false; editing = false } }
-            Button {
-                searching = false
-                editing = false
-                store.compile()
-                compactPreview = true
-            } label: {
+            Button(action: compile) {
                 if store.compiling { ProgressView().tint(.white) }
                 else { Label("Compile", systemImage: "play.fill").font(.subheadline.weight(.semibold)) }
             }
@@ -189,37 +287,39 @@ struct ContentView: View {
 
     private var sourcePane: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 8) {
-                Menu {
-                    ForEach(store.files, id: \.self) { path in
-                        Button { store.select(path) } label: {
-                            if path == store.selected { Label(path, systemImage: "checkmark") }
-                            else { Text(path) }
+            if !focused {
+                HStack(spacing: 8) {
+                    Menu {
+                        ForEach(store.files, id: \.self) { path in
+                            Button { store.select(path) } label: {
+                                if path == store.selected { Label(path, systemImage: "checkmark") }
+                                else { Text(path) }
+                            }
                         }
+                    } label: {
+                        Label(store.selected.isEmpty ? "Source" : store.selected, systemImage: "doc.text")
+                            .font(.caption.weight(.semibold)).lineLimit(1)
                     }
-                } label: {
-                    Label(store.selected.isEmpty ? "Source" : store.selected, systemImage: "doc.text")
-                        .font(.caption.weight(.semibold)).lineLimit(1)
-                }
-                .disabled(store.files.isEmpty)
-                Spacer(minLength: 0)
-                Menu {
-                    ForEach(store.files.filter { $0.lowercased().hasSuffix(".tex") }, id: \.self) { path in
-                        Button { store.setRoot(path) } label: {
-                            if path == store.root { Label(path, systemImage: "checkmark") }
-                            else { Text(path) }
+                    .disabled(store.files.isEmpty)
+                    Spacer(minLength: 0)
+                    Menu {
+                        ForEach(store.files.filter { $0.lowercased().hasSuffix(".tex") }, id: \.self) { path in
+                            Button { store.setRoot(path) } label: {
+                                if path == store.root { Label(path, systemImage: "checkmark") }
+                                else { Text(path) }
+                            }
                         }
+                    } label: {
+                        Label(store.root.isEmpty ? "Root" : store.root, systemImage: "scope").font(.caption).lineLimit(1).truncationMode(.middle)
                     }
-                } label: {
-                    Label(store.root.isEmpty ? "Root" : store.root, systemImage: "scope").font(.caption).lineLimit(1).truncationMode(.middle)
+                    .disabled(store.compiling || store.files.isEmpty)
                 }
-                .disabled(store.compiling || store.files.isEmpty)
+                .frame(minHeight: 36)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+                .background(Color(uiColor: .secondarySystemBackground))
+                Divider()
             }
-            .frame(minHeight: 36)
-            .padding(.vertical, 4)
-            .padding(.horizontal, 10)
-            .background(Color(uiColor: .secondarySystemBackground))
-            Divider()
             if store.selected.isEmpty {
                 VStack(spacing: 12) {
                     Image(systemName: "doc.text").font(.largeTitle).foregroundStyle(.secondary)
@@ -234,6 +334,7 @@ struct ContentView: View {
                     .font(.system(size: 13, design: .monospaced))
                     .autocorrectionDisabled()
                     .textInputAutocapitalization(.never)
+                    .accessibilityIdentifier("sourceEditor")
                     .focused($editing)
                     .padding(4)
             }
@@ -243,36 +344,40 @@ struct ContentView: View {
 
     private func previewPane(compactLayout: Bool) -> some View {
         VStack(spacing: 0) {
-            HStack {
-                Button {
-                    searching = false
-                    editing = false
-                    if compactLayout {
-                        compactPreview = false
-                    } else {
-                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
-                            hideSource.toggle()
+            if !focused {
+                HStack {
+                    Button {
+                        searching = false
+                        editing = false
+                        if compactLayout {
+                            compactPreview = false
+                        } else {
+                            withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                                hideSource.toggle()
+                            }
                         }
+                    } label: {
+                        Label(compactLayout || hideSource ? "Show editor" : "Hide editor",
+                              systemImage: compactLayout || hideSource ? "sidebar.left" : "rectangle.expand.horizontal")
+                            .font(.caption.weight(.semibold))
+                            .frame(minHeight: 36)
+                            .contentShape(Rectangle())
                     }
-                } label: {
-                    Label(compactLayout || hideSource ? "Show editor" : "Hide editor",
-                          systemImage: compactLayout || hideSource ? "sidebar.left" : "rectangle.expand.horizontal")
-                        .font(.caption.weight(.semibold))
-                        .frame(minHeight: 36)
-                        .contentShape(Rectangle())
+                    .keyboardShortcut("s", modifiers: [.command, .option])
+                    .accessibilityIdentifier("toggleEditor")
+                    Spacer()
+                    presentButton
+                    if let pdf = store.pdf { Text("\(store.renderedRoot) · \(pdf.pageCount) pages").lineLimit(1).font(.caption).foregroundStyle(.secondary) }
                 }
-                .keyboardShortcut("s", modifiers: [.command, .option])
-                .accessibilityIdentifier("toggleEditor")
-                Spacer()
-                if let pdf = store.pdf { Text("\(store.renderedRoot) · \(pdf.pageCount) pages").lineLimit(1).font(.caption).foregroundStyle(.secondary) }
+                .frame(minHeight: 36)
+                .padding(.vertical, 4)
+                .padding(.horizontal, 10)
+                .background(Color(uiColor: .secondarySystemBackground))
+                Divider()
             }
-            .frame(minHeight: 36)
-            .padding(.vertical, 4)
-            .padding(.horizontal, 10)
-            .background(Color(uiColor: .secondarySystemBackground))
-            Divider()
             if let pdf = store.pdf {
-                PDFPreview(document: pdf)
+                PDFPreview(document: pdf, position: preview)
+                    .accessibilityIdentifier("pdfPreview")
                     .id(store.renderedRoot)
             } else {
                 VStack(spacing: 12) {
@@ -291,10 +396,26 @@ struct ContentView: View {
     }
 }
 
+@MainActor
+private final class PreviewPosition {
+    weak var view: PDFView?
+    var index: Int {
+        guard let view, let doc = view.document, let page = view.currentPage else { return 0 }
+        let index = doc.index(for: page)
+        return index < doc.pageCount ? index : 0
+    }
+    func seek(_ index: Int) {
+        guard let view, let page = view.document?.page(at: index) else { return }
+        view.go(to: page)
+    }
+}
+
 private struct PDFPreview: UIViewRepresentable {
     let document: PDFDocument
+    let position: PreviewPosition
     func makeUIView(context: Context) -> PDFView {
         let view = PDFView()
+        position.view = view
         view.autoScales = true
         view.displayMode = .singlePageContinuous
         view.displayDirection = .vertical

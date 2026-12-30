@@ -24,8 +24,8 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: dev.bond15.duotex
         PRODUCT_NAME: DuoTeX
         SWIFT_VERSION: "5.0"
-        MARKETING_VERSION: "0.2"
-        CURRENT_PROJECT_VERSION: "2"
+        MARKETING_VERSION: "0.3"
+        CURRENT_PROJECT_VERSION: "3"
         INFOPLIST_KEY_UIApplicationSceneManifest_Generation: YES
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_CFBundleDisplayName: DuoTeX
@@ -36,10 +36,30 @@ targets:
         INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad: "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight"
         TARGETED_DEVICE_FAMILY: "1,2"
         "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+  DuoTeXUITests:
+    type: bundle.ui-testing
+    platform: iOS
+    deploymentTarget: "27.1"
+    sources:
+      - UITests/DuoTests.swift
+      - path: UITests/Spread.tex
+        buildPhase: resources
+    dependencies:
+      - target: DuoTeX
+    settings:
+      base:
+        GENERATE_INFOPLIST_FILE: YES
+        PRODUCT_BUNDLE_IDENTIFIER: dev.bond15.duotex.uitests
+        TEST_TARGET_NAME: DuoTeX
+        SWIFT_VERSION: "5.0"
 schemes:
   DuoTeX:
     build:
       targets:
         DuoTeX: all
+    test:
+      config: Debug
+      targets:
+        - DuoTeXUITests
     run:
       config: Debug

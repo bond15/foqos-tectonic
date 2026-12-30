@@ -62,3 +62,31 @@ jobs:
           name: DuoTeX-unsigned
           path: DuoTeX/dist/DuoTeX-unsigned.ipa
           if-no-files-found: error
+      - name: Test DuoTeX on an unfolded iPhone Duo
+        working-directory: DuoTeX
+        timeout-minutes: 14
+        run: |
+          set -euo pipefail
+          DEVICE="$(python3 Tools/duo-device.py)"
+          echo "Using iPhone Duo $DEVICE"
+          xcrun simctl boot "$DEVICE"
+          xcrun simctl bootstatus "$DEVICE" -b
+          xcrun simctl io "$DEVICE" enumerate || true
+          xcodebuild -project DuoTeX.xcodeproj -scheme DuoTeX -configuration Debug \
+            -destination "platform=iOS Simulator,id=$DEVICE" -derivedDataPath build \
+            -parallel-testing-enabled NO -resultBundlePath Duo.xcresult \
+            -only-testing:DuoTeXUITests/DuoTests test
+      - name: Export simulator screenshots
+        if: always()
+        working-directory: DuoTeX
+        run: |
+          if [ -d Duo.xcresult ]; then
+            xcrun xcresulttool export attachments --path Duo.xcresult --output-path captures
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: DuoTeX-simulator
+          path: DuoTeX/captures
+          if-no-files-found: warn
+          retention-days: 7

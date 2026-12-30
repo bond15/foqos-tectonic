@@ -44,6 +44,13 @@ final class ProjectStore: ObservableObject {
             try fm.createDirectory(at: bundlesDir, withIntermediateDirectories: true)
             try fm.createDirectory(at: outputsDir, withIntermediateDirectories: true)
             refreshProjects()
+            #if DEBUG && targetEnvironment(simulator)
+            if let testSource = ProcessInfo.processInfo.environment["DUOTEX_TEST_SOURCE"] {
+                newProject()
+                source = testSource
+                return
+            }
+            #endif
             if let name = UserDefaults.standard.string(forKey: "selectedBundle") {
                 let url = bundlesDir.appendingPathComponent(name)
                 if fm.fileExists(atPath: url.path) { bundle = url }
@@ -261,6 +268,13 @@ final class ProjectStore: ObservableObject {
                 if fm.fileExists(atPath: prelude.path) {
                     let setup = try String(contentsOf: prelude, encoding: .utf8)
                     text = setup + "\n" + text
+                }
+                // In a XeTeX spread the notes background can leave the next
+                // frame's foreground white. Reapply the theme's actual foreground.
+                // A project prelude providing its own hook takes precedence.
+                if text.contains("show notes on second screen"),
+                   !text.contains("env/beamer@framepauses/begin") {
+                    text = #"\AddToHook{env/beamer@framepauses/begin}{\usebeamercolor[fg]{normal text}}"# + "\n" + text
                 }
                 let working = input.deletingLastPathComponent()
                 for reserved in ["foqos-input.tex", "tectonic-output", "tectonic-format-cache", "fontconfig-cache", "fonts.conf"] {

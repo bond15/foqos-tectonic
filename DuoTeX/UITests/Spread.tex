@@ -1,0 +1,50 @@
+\documentclass[10pt]{article}
+\usepackage[paperwidth=32cm,paperheight=9cm,
+            margin=0cm]{geometry}
+\usepackage{amsmath,xcolor,graphicx}
+\font\head="[LinBiolinum_RB.otf]" at 27pt
+\font\smallcap="[LinBiolinum_RB.otf]" at 12pt
+\font\bodytext="[LinBiolinum_R.otf]" at 17pt
+\pagestyle{empty}
+\setlength{\parindent}{0pt}
+\definecolor{sea}{RGB}{10,99,104}
+\definecolor{night}{RGB}{20,38,60}
+\definecolor{mist}{RGB}{226,241,238}
+
+\newcommand{\spread}[4]{%
+  \noindent\makebox[16cm]{%
+    \begin{minipage}[c][8cm]{14cm}
+      \color{sea}\smallcap
+      SEMANTICS \quad / \quad #1\par
+      \vspace{0.5cm}
+      {\color{night}\head #2\par}
+      \vspace{0.6cm}
+      \centerline{\scalebox{1.95}{$#3$}}
+    \end{minipage}}%
+  \colorbox{mist}{\makebox[15.78cm]{%
+    \begin{minipage}[c][8.6cm]{13.7cm}
+      \smallcap\color{sea}SPEAKER NOTES\par
+      \vspace{0.45cm}
+      \color{night}\bodytext\baselineskip=21pt #4
+    \end{minipage}}}\par\newpage}
+
+\begin{document}
+\spread{01}{Two ways to compose}
+  {(g \circ f)(x) = g(f(x))}
+  {Start with two functions. Give the audience
+   a moment to read the equation.\par\medskip
+   The output of the first function becomes
+   the input of the second.}
+
+\spread{02}{The identity law}
+  {f \circ \mathrm{id} = f = \mathrm{id} \circ f}
+  {Ask what changes if one step does nothing.
+   Pause before revealing the answer.\par\medskip
+   The input passes through unchanged, so the
+   composite still behaves like $f$.}
+
+\spread{03}{Associativity}
+  {h \circ (g \circ f) = (h \circ g) \circ f}
+  {Compare both parenthesizations.\par\medskip
+   Both routes send $x$ to $h(g(f(x)))$.}
+\end{document}
