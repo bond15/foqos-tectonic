@@ -22,3 +22,7 @@ From this checkout run `cd DuoTeX && xcodegen generate` on Apple Silicon with Xc
 ## Before relying on a project offline
 
 With Wi-Fi and cellular disabled, launch from a cold start, import the local folder, and compile each root. Change a visible word in each, compile again, check the resulting previews, and reopen the app. Check bibliography, overlays and fonts against your desktop PDFs. XeTeX layout can differ from pdfLaTeX.
+
+### Reading a full-width PDF
+
+Use **Hide editor** in the PDF pane to collapse the source, and **Show editor** to restore your split. The editor stays mounted while hidden. With a hardware keyboard, use Option-Command-S for the panel and Command-B to compile. In a narrow window use the Source and PDF tabs.

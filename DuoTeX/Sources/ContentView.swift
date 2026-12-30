@@ -10,7 +10,9 @@ struct ContentView: View {
     @State private var importKind: ImportKind = .project
     @State private var compactPreview = false
     @State private var showLog = false
-    @State private var split: CGFloat = 0.50
+    @SceneStorage("workspace.split") private var split: Double = 0.50
+    @SceneStorage("workspace.hideSource") private var hideSource = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var editing: Bool
 
     enum ImportKind { case project, source, bundle }
@@ -20,30 +22,60 @@ struct ContentView: View {
             header
             Divider()
             GeometryReader { geometry in
-                if geometry.size.width >= 600 {
-                    HStack(spacing: 0) {
-                        sourcePane.frame(width: geometry.size.width * split - 4)
-                        Rectangle()
-                            .fill(Color.secondary.opacity(0.3))
-                            .frame(width: 8)
-                            .overlay(Image(systemName: "line.3.horizontal").rotationEffect(.degrees(90)).font(.system(size: 9)))
-                            .gesture(DragGesture(coordinateSpace: .named("workspace")).onChanged {
-                                split = min(0.72, max(0.28, $0.location.x / geometry.size.width))
-                            })
-                            .accessibilityLabel("Resize panes")
-                        previewPane.frame(maxWidth: .infinity)
-                    }
-                    .coordinateSpace(name: "workspace")
-                } else {
-                    VStack(spacing: 0) {
+                let width = geometry.size.width
+                let wide = width >= 600
+                let showingEditor = wide ? !hideSource : !compactPreview
+                let showingPDF = wide || compactPreview
+                let editorWidth = wide ? max(0, width * CGFloat(split) - 9) : width
+                let pdfWidth = wide && showingEditor ? max(0, width - editorWidth - 18) : width
+
+                VStack(spacing: 0) {
+                    if !wide {
                         Picker("Workspace", selection: $compactPreview) {
                             Text("Source").tag(false)
                             Text("PDF").tag(true)
                         }
                         .pickerStyle(.segmented)
                         .padding(8)
-                        if compactPreview { previewPane } else { sourcePane }
                     }
+                    HStack(spacing: 0) {
+                        // Keep both views mounted. Cropping the outer frame leaves
+                        // the editor selection and scroll offset in the same view.
+                        sourcePane
+                            .frame(width: editorWidth)
+                            .frame(width: showingEditor ? editorWidth : 0, alignment: .leading)
+                            .clipped()
+                            .accessibilityHidden(!showingEditor)
+                            .allowsHitTesting(showingEditor)
+                        ZStack {
+                            Color(uiColor: .secondarySystemBackground)
+                            Capsule().fill(.secondary).frame(width: 4, height: 34)
+                        }
+                        .frame(width: wide && showingEditor ? 18 : 0)
+                        .clipped()
+                        .contentShape(Rectangle())
+                        .gesture(DragGesture(coordinateSpace: .named("workspace")).onChanged {
+                            guard width >= 600, !hideSource else { return }
+                            split = min(0.72, max(0.28, Double($0.location.x / width)))
+                        })
+                        .accessibilityElement()
+                        .accessibilityLabel("Source width")
+                        .accessibilityValue("\(Int(split * 100)) percent")
+                        .accessibilityAdjustableAction { direction in
+                            split = min(0.72, max(0.28, split + (direction == .increment ? 0.05 : -0.05)))
+                        }
+                        .accessibilityHidden(!wide || !showingEditor)
+                        previewPane(compactLayout: !wide)
+                            .frame(width: pdfWidth)
+                            .frame(width: showingPDF ? pdfWidth : 0, alignment: .trailing)
+                            .clipped()
+                            .allowsHitTesting(showingPDF)
+                            .accessibilityHidden(!showingPDF)
+                    }
+                    .coordinateSpace(name: "workspace")
+                }
+                .onChange(of: showingEditor) { visible in
+                    if !visible { searching = false; editing = false }
                 }
             }
             Divider()
@@ -60,6 +92,10 @@ struct ContentView: View {
             .padding(.horizontal, 12).padding(.vertical, 8)
         }
         .background(Color(uiColor: .systemBackground))
+        .onChange(of: store.project) { _ in
+            hideSource = false
+            compactPreview = false
+        }
         .fileImporter(isPresented: $importing,
                       allowedContentTypes: importKind == .project ? [.folder] : [.data],
                       allowsMultipleSelection: false) { result in
@@ -127,6 +163,7 @@ struct ContentView: View {
             Spacer(minLength: 2)
             if !store.selected.isEmpty {
                 Button {
+                    hideSource = false
                     compactPreview = false
                     editing = true
                     searching = true
@@ -144,6 +181,7 @@ struct ContentView: View {
                 else { Label("Compile", systemImage: "play.fill").font(.subheadline.weight(.semibold)) }
             }
             .buttonStyle(.borderedProminent)
+            .keyboardShortcut("b", modifiers: .command)
             .disabled(store.compiling || store.root.isEmpty)
         }
         .padding(.horizontal, 12).padding(.vertical, 8)
@@ -177,7 +215,9 @@ struct ContentView: View {
                 }
                 .disabled(store.compiling || store.files.isEmpty)
             }
-            .padding(10)
+            .frame(minHeight: 36)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
             .background(Color(uiColor: .secondarySystemBackground))
             Divider()
             if store.selected.isEmpty {
@@ -201,19 +241,39 @@ struct ContentView: View {
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var previewPane: some View {
+    private func previewPane(compactLayout: Bool) -> some View {
         VStack(spacing: 0) {
             HStack {
-                Label("PDF preview", systemImage: "doc.richtext")
-                    .font(.caption.weight(.semibold))
+                Button {
+                    searching = false
+                    editing = false
+                    if compactLayout {
+                        compactPreview = false
+                    } else {
+                        withAnimation(reduceMotion ? nil : .easeInOut(duration: 0.2)) {
+                            hideSource.toggle()
+                        }
+                    }
+                } label: {
+                    Label(compactLayout || hideSource ? "Show editor" : "Hide editor",
+                          systemImage: compactLayout || hideSource ? "sidebar.left" : "rectangle.expand.horizontal")
+                        .font(.caption.weight(.semibold))
+                        .frame(minHeight: 36)
+                        .contentShape(Rectangle())
+                }
+                .keyboardShortcut("s", modifiers: [.command, .option])
+                .accessibilityIdentifier("toggleEditor")
                 Spacer()
                 if let pdf = store.pdf { Text("\(store.renderedRoot) · \(pdf.pageCount) pages").lineLimit(1).font(.caption).foregroundStyle(.secondary) }
             }
-            .padding(10)
+            .frame(minHeight: 36)
+            .padding(.vertical, 4)
+            .padding(.horizontal, 10)
             .background(Color(uiColor: .secondarySystemBackground))
             Divider()
             if let pdf = store.pdf {
                 PDFPreview(document: pdf)
+                    .id(store.renderedRoot)
             } else {
                 VStack(spacing: 12) {
                     Image(systemName: "rectangle.on.rectangle").font(.largeTitle).foregroundStyle(.secondary)
