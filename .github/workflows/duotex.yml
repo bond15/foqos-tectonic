@@ -1,0 +1,51 @@
+name: DuoTeX iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [duotex]
+    paths:
+      - 'DuoTeX/**'
+      - '.github/workflows/duotex.yml'
+      - 'Sources/FoqosTectonicRuntime/**'
+      - 'Frameworks/**'
+permissions:
+  contents: read
+concurrency:
+  group: duotex-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  build:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check the local compiler
+        run: |
+          test "$(uname -m)" = arm64
+          xcrun swift test
+      - name: Generate the iOS project
+        working-directory: DuoTeX
+        run: |
+          brew install xcodegen
+          xcodegen generate
+      - name: Build the iOS device app
+        working-directory: DuoTeX
+        run: |
+          set -euo pipefail
+          xcodebuild -project DuoTeX.xcodeproj -scheme DuoTeX -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO build
+          mkdir -p dist/Payload
+          cp -R build/Build/Products/Release-iphoneos/DuoTeX.app dist/Payload/
+          test -x dist/Payload/DuoTeX.app/DuoTeX
+          test -n "$(find dist/Payload -name 'tectonic-format-latex.tex' -print -quit)"
+          cd dist
+          zip -qry DuoTeX-unsigned.ipa Payload
+          unzip -tq DuoTeX-unsigned.ipa
+      - uses: actions/upload-artifact@v4
+        with:
+          name: DuoTeX-unsigned
+          path: DuoTeX/dist/DuoTeX-unsigned.ipa
+          if-no-files-found: error
