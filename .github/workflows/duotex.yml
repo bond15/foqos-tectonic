@@ -15,12 +15,24 @@ concurrency:
   cancel-in-progress: true
 jobs:
   build:
-    runs-on: macos-15
+    runs-on: xcode-27
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - name: Select the most recent installed release SDK for iPhone Duo
+        run: |
+          set -euo pipefail
+          ls -d /Applications/Xcode*.app
+          python3 Tools/select-xcode.py
+        working-directory: DuoTeX
+      - name: Check device and simulator SDKs
+        run: |
+          xcodebuild -version
+          xcrun --sdk iphoneos --show-sdk-version
+          xcrun simctl list runtimes
+          xcrun simctl list devices available | grep -i duo || true
       - name: Check the local compiler
         run: |
           test "$(uname -m)" = arm64
@@ -41,6 +53,7 @@ jobs:
           cp -R build/Build/Products/Release-iphoneos/DuoTeX.app dist/Payload/
           test -x dist/Payload/DuoTeX.app/DuoTeX
           test -n "$(find dist/Payload -name 'tectonic-format-latex.tex' -print -quit)"
+          python3 Tools/check-sdk.py dist/Payload/DuoTeX.app
           cd dist
           zip -qry DuoTeX-unsigned.ipa Payload
           unzip -tq DuoTeX-unsigned.ipa
