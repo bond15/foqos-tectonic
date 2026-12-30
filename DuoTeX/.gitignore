@@ -1,0 +1,11 @@
+build/
+dist/
+native-check/
+DuoTeX.xcodeproj/
+.build/
+__pycache__/
+Resources/*.zip
+*.ipa
+duotex-bundle.zip
+Projects/
+PDFs/
