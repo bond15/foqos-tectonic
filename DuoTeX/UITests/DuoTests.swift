@@ -77,8 +77,9 @@ final class DuoTests: XCTestCase {
         else { XCTAssertLessThan(notes.frame.midY, slide.frame.midY) }
         let origin = app.coordinate(withNormalizedOffset: .zero)
         func drag(to fraction: CGFloat) {
-            let x = horizontal ? frame.minX + frame.width * fraction : frame.midX
-            let y = horizontal ? frame.midY : frame.minY + frame.height * fraction
+            let across = divider.frame.height > divider.frame.width
+            let x = across ? frame.minX + frame.width * fraction : frame.midX
+            let y = across ? frame.midY : frame.minY + frame.height * fraction
             let target = origin.withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
             divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.15, thenDragTo: target)
@@ -123,6 +124,41 @@ final class DuoTests: XCTestCase {
         divider.doubleTap()
         XCTAssertEqual(extent(notes.frame), extent(slide.frame), accuracy: 2)
         capture("EqualPanes", app: app)
+
+        func selectLayout(_ choice: String) {
+            element("presentationLayout").tap()
+            let option = app.buttons[choice].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+        }
+
+        // Force both directions on the same screen, without rotating the simulator.
+        selectLayout("Side by Side")
+        XCTAssertLessThan(notes.frame.midX, slide.frame.midX)
+        XCTAssertEqual(notes.frame.height, frame.height, accuracy: 2)
+        drag(to: 0.38)
+        XCTAssertEqual(notes.frame.width / frame.width, 0.38, accuracy: 0.04)
+        capture("SideBySide", app: app)
+
+        selectLayout("Stacked")
+        XCTAssertLessThan(notes.frame.midY, slide.frame.midY)
+        XCTAssertEqual(notes.frame.width, frame.width, accuracy: 2)
+        XCTAssertEqual(notes.frame.height / frame.height, 0.38, accuracy: 0.04)
+        drag(to: 0.62)
+        XCTAssertEqual(notes.frame.height / frame.height, 0.62, accuracy: 0.04)
+        capture("Stacked", app: app)
+        drag(to: 0.05)
+        XCTAssertEqual(slide.frame.height, frame.height, accuracy: 2)
+        drag(to: 0.35)
+        XCTAssertEqual(notes.frame.height / frame.height, 0.35, accuracy: 0.04)
+        drag(to: 0.95)
+        XCTAssertEqual(notes.frame.height, frame.height, accuracy: 2)
+        divider.doubleTap()
+        XCTAssertEqual(notes.frame.height, slide.frame.height, accuracy: 2)
+        XCTAssertEqual(position.label, first)
+        XCTAssertTrue(app.buttons["Pause timer"].isHittable)
+        selectLayout("Automatic")
+        XCTAssertEqual(extent(notes.frame), extent(frame) / 2, accuracy: 2)
     }
 
     @MainActor
