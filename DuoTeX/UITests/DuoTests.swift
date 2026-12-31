@@ -56,11 +56,11 @@ final class DuoTests: XCTestCase {
         }
         let grip = element("workspaceDivider")
         let editor = element("sourceEditor")
-        let preview = app.buttons["toggleEditor"].firstMatch
+        let editorToggle = app.buttons["toggleEditor"].firstMatch
         choose("Stacked")
         XCTAssertTrue(grip.waitForExistence(timeout: 5))
         XCTAssertLessThan(editor.frame.midY, grip.frame.midY)
-        XCTAssertLessThan(grip.frame.midY, preview.frame.midY)
+        XCTAssertLessThan(grip.frame.midY, editorToggle.frame.midY)
         let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
         let originalY = grip.frame.midY
         start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 50)))
@@ -68,15 +68,19 @@ final class DuoTests: XCTestCase {
         capture("StackedEditor", app: app)
         grip.doubleTap()
         XCTAssertEqual(grip.frame.midY, originalY, accuracy: 3)
-        app.buttons["toggleEditor"].firstMatch.tap()
+        editorToggle.tap()
         XCTAssertFalse(grip.exists && grip.isHittable)
-        app.buttons["toggleEditor"].firstMatch.tap()
+        editorToggle.tap()
         app.buttons["toggleFocus"].firstMatch.tap()
         choose("Side by Side")
         XCTAssertLessThan(editor.frame.midX, grip.frame.midX)
-        XCTAssertLessThan(grip.frame.midX, preview.frame.midX)
+        XCTAssertFalse(editorToggle.exists)
+        XCTAssertGreaterThan(grip.frame.height, grip.frame.width)
         capture("SideBySideFocus", app: app)
         app.buttons["toggleFocus"].firstMatch.tap()
+        // The PDF toolbar is only present outside Focus Mode.
+        XCTAssertTrue(editorToggle.waitForExistence(timeout: 5))
+        XCTAssertLessThan(grip.frame.midX, editorToggle.frame.midX)
         choose("Automatic")
     }
 
