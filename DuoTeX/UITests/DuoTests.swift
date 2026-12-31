@@ -1,11 +1,15 @@
 import XCTest
+import UIKit
 
 final class DuoTests: XCTestCase {
     @MainActor
-    private func launchDeck() throws -> XCUIApplication {
+    private func launchDeck(halfSize: Bool = false) throws -> XCUIApplication {
         let app = XCUIApplication()
         let fixture = try XCTUnwrap(Bundle(for: DuoTests.self).url(forResource: "Spread", withExtension: "tex"))
-        app.launchEnvironment["DUOTEX_TEST_SOURCE"] = try String(contentsOf: fixture, encoding: .utf8)
+        let source = try String(contentsOf: fixture, encoding: .utf8)
+        // At half size each pane is 227 PDF points wide, so even a folded
+        // simulator has to enlarge the PDF to fill the available space.
+        app.launchEnvironment["DUOTEX_TEST_SOURCE"] = (halfSize ? "\\mag=500\n" : "") + source
         app.launch()
 
         return app
@@ -21,10 +25,30 @@ final class DuoTests: XCTestCase {
         print("CAPTURE \(name) • \(app.frame) • \(screenshot.image.size)")
     }
 
+    // Spread.tex has a pale teal background right across the notes half.
+    // Sample inside the far edge of the fitted paper, beyond the old
+    // native-width rendering. A frame-size assertion alone misses blank PDF space.
+    @MainActor
+    private func checkNotesFit(_ notes: XCUIElement) throws {
+        let image = try XCTUnwrap(notes.screenshot().image.cgImage)
+        let w = CGFloat(image.width), h = CGFloat(image.height)
+        let fittedWidth = min(w, h * 16 / 9)
+        let sample = CGRect(x: w / 2 + 0.39 * fittedWidth, y: h / 2, width: 6, height: 6)
+        let patch = try XCTUnwrap(image.cropping(to: sample))
+        let rgb = CGColorSpaceCreateDeviceRGB()
+        let ctx = try XCTUnwrap(CGContext(data: nil, width: 1, height: 1, bitsPerComponent: 8,
+                                          bytesPerRow: 4, space: rgb,
+                                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue))
+        ctx.draw(patch, in: CGRect(x: 0, y: 0, width: 1, height: 1))
+        let pixel = try XCTUnwrap(ctx.data).assumingMemoryBound(to: UInt8.self)
+        XCTAssertGreaterThan(Int(pixel[0]), 190)
+        XCTAssertGreaterThan(Int(pixel[1]) - Int(pixel[0]), 6, "Notes should reach the far edge")
+    }
+
     // This test also runs on Duo runtimes that cannot automate hinge changes.
     @MainActor
     func testPresenterGestures() throws {
-        let app = try launchDeck()
+        let app = try launchDeck(halfSize: true)
         XCUIDevice.shared.orientation = .landscapeLeft
         defer { XCUIDevice.shared.orientation = .portrait }
         func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
@@ -47,11 +71,15 @@ final class DuoTests: XCTestCase {
         let notes = element("speakerNotes"), slide = element("currentSlide")
         let position = element("slidePosition")
         let frame = notes.frame.union(slide.frame)
-        XCTAssertLessThan(notes.frame.midX, slide.frame.midX)
+        let horizontal = frame.width >= 560 || frame.width > frame.height
+        func extent(_ rect: CGRect) -> CGFloat { horizontal ? rect.width : rect.height }
+        if horizontal { XCTAssertLessThan(notes.frame.midX, slide.frame.midX) }
+        else { XCTAssertLessThan(notes.frame.midY, slide.frame.midY) }
         let origin = app.coordinate(withNormalizedOffset: .zero)
         func drag(to fraction: CGFloat) {
-            let target = origin.withOffset(CGVector(dx: frame.minX - app.frame.minX + frame.width * fraction,
-                                                    dy: frame.midY - app.frame.minY))
+            let x = horizontal ? frame.minX + frame.width * fraction : frame.midX
+            let y = horizontal ? frame.midY : frame.minY + frame.height * fraction
+            let target = origin.withOffset(CGVector(dx: x - app.frame.minX, dy: y - app.frame.minY))
             divider.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
                 .press(forDuration: 0.15, thenDragTo: target)
         }
@@ -71,25 +99,29 @@ final class DuoTests: XCTestCase {
             XCTAssertEqual(position.label, first)
         }
         drag(to: 0.32)
-        XCTAssertEqual(notes.frame.width / frame.width, 0.32, accuracy: 0.04)
+        XCTAssertEqual(extent(notes.frame) / extent(frame), 0.32, accuracy: 0.04)
         capture("Resized", app: app)
         drag(to: 0.05)
         XCTAssertFalse(notes.exists && notes.isHittable)
-        XCTAssertEqual(slide.frame.width, frame.width, accuracy: 2)
+        XCTAssertEqual(extent(slide.frame), extent(frame), accuracy: 2)
         XCTAssertTrue(app.buttons["Pause timer"].isHittable)
         capture("SlideOnly", app: app)
         slide.swipeLeft()
         XCTAssertNotEqual(position.label, first)
         drag(to: 0.65)
-        XCTAssertEqual(notes.frame.width / frame.width, 0.65, accuracy: 0.04)
+        XCTAssertEqual(extent(notes.frame) / extent(frame), 0.65, accuracy: 0.04)
+        drag(to: 0.81)
+        capture("WideNotes", app: app)
+        try checkNotesFit(notes)
         drag(to: 0.95)
         XCTAssertFalse(slide.exists && slide.isHittable)
-        XCTAssertEqual(notes.frame.width, frame.width, accuracy: 2)
+        XCTAssertEqual(extent(notes.frame), extent(frame), accuracy: 2)
         capture("NotesOnly", app: app)
+        try checkNotesFit(notes)
         notes.swipeRight()
         XCTAssertEqual(position.label, first)
         divider.doubleTap()
-        XCTAssertEqual(notes.frame.width, slide.frame.width, accuracy: 2)
+        XCTAssertEqual(extent(notes.frame), extent(slide.frame), accuracy: 2)
         capture("EqualPanes", app: app)
     }
 

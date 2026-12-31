@@ -265,12 +265,11 @@ private final class HalfPageView: UIScrollView, UIScrollViewDelegate {
         lastSize = size
         setZoomScale(1, animated: false)
         accessibilityValue = "100%"
-        let box = page.bounds(for: .cropBox)
-        guard box.width > 0, box.height > 0 else { return }
-        let ratio = (box.width * 0.5) / box.height
-        let w = min(size.width, size.height * ratio)
+        guard let pdf = page.pageRef, let half = SpreadHalf(pdf) else { return }
+        let fit = half.fit(in: size)
         surface.contentScaleFactor = traitCollection.displayScale
-        surface.frame = CGRect(x: 0, y: 0, width: w, height: w / ratio)
+        surface.frame = CGRect(x: 0, y: 0, width: half.width * fit, height: half.height * fit)
+        surface.setNeedsDisplay()
         contentSize = surface.frame.size
         contentOffset = .zero
         centerPage()
@@ -319,18 +318,45 @@ private final class HalfPageView: UIScrollView, UIScrollViewDelegate {
     }
 }
 
+/// Geometry in PDF points, before fitting a single half into a presenter pane.
+private struct SpreadHalf {
+    let crop: CGRect
+    let width: CGFloat
+    let height: CGFloat
+    let rotation: CGFloat
+
+    init?(_ pdf: CGPDFPage) {
+        let box = pdf.getBoxRect(.cropBox).intersection(pdf.getBoxRect(.mediaBox))
+        guard !box.isEmpty else { return nil }
+        crop = box
+        let sideways = pdf.rotationAngle % 180 != 0
+        width = (sideways ? box.height : box.width) / 2
+        height = sideways ? box.width : box.height
+        rotation = -CGFloat(pdf.rotationAngle) * .pi / 180
+    }
+
+    func fit(in pane: CGSize) -> CGFloat {
+        min(pane.width / width, pane.height / height)
+    }
+}
+
 private final class PageSurface: UIView {
     var page: PDFPage?
     var notes = false
     override func draw(_ rect: CGRect) {
-        guard let pdf = page?.pageRef, let context = UIGraphicsGetCurrentContext() else { return }
+        guard let pdf = page?.pageRef, let half = SpreadHalf(pdf),
+              !bounds.isEmpty, let context = UIGraphicsGetCurrentContext() else { return }
         context.saveGState()
         defer { context.restoreGState() }
         context.clip(to: bounds)
-        context.translateBy(x: notes ? -bounds.width : 0, y: bounds.height)
-        context.scaleBy(x: 1, y: -1)
-        let full = CGRect(x: 0, y: 0, width: 2 * bounds.width, height: bounds.height)
-        context.concatenate(pdf.getDrawingTransform(.cropBox, rect: full, rotate: 0, preserveAspectRatio: true))
+        // Explicitly enlarge as well as shrink. The center of the spread
+        // belongs at the left edge of notes and the right edge of slides.
+        let fit = half.fit(in: bounds.size)
+        context.translateBy(x: bounds.midX, y: bounds.midY)
+        context.scaleBy(x: fit, y: -fit)
+        context.translateBy(x: notes ? -half.width / 2 : half.width / 2, y: 0)
+        context.rotate(by: half.rotation)
+        context.translateBy(x: -half.crop.midX, y: -half.crop.midY)
         context.drawPDFPage(pdf)
     }
 }
