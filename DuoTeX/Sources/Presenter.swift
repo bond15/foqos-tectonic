@@ -41,6 +41,7 @@ struct Presenter: View {
     let deck: Presentation
     let onClose: (Int) -> Void
     @State private var index: Int
+    @State private var split: CGFloat = 0.5
     @State private var timer = TalkClock()
     @AppStorage("presentation.notesFirst") private var notesFirst = true
     @State private var wasIdleDisabled = false
@@ -59,13 +60,8 @@ struct Presenter: View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
                 let horizontal = geometry.size.width >= 560 || geometry.size.width > geometry.size.height
-                let layout = horizontal ? AnyLayout(HStackLayout(spacing: 1)) : AnyLayout(VStackLayout(spacing: 1))
                 if let page = deck.document.page(at: index) {
-                    layout {
-                        pane(page, notes: notesFirst)
-                        pane(page, notes: !notesFirst)
-                    }
-                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    spread(page, size: geometry.size, horizontal: horizontal)
                 }
             }
             Divider()
@@ -84,30 +80,68 @@ struct Presenter: View {
         .onDisappear { UIApplication.shared.isIdleTimerDisabled = wasIdleDisabled }
     }
 
-    @ViewBuilder private func pane(_ page: PDFPage, notes: Bool) -> some View {
-        if notes {
-            PagePane(page: page, notes: true)
-                .accessibilityLabel("Speaker notes")
-                .accessibilityIdentifier("speakerNotes")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(white: 0.09))
-                .clipped()
-        } else {
-            PagePane(page: page, notes: false)
-                .accessibilityLabel("Slide")
-                .accessibilityIdentifier("currentSlide")
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .background(Color(white: 0.04))
-                .clipped()
-                .contentShape(Rectangle())
-                .gesture(DragGesture(minimumDistance: 30).onEnded { swipe in
-                    if abs(swipe.translation.width) > abs(swipe.translation.height) {
-                        step(swipe.translation.width < 0 ? 1 : -1)
-                    }
-                })
-                .onTapGesture { step(1) }
-                .accessibilityAction { step(1) }
+    private func spread(_ page: PDFPage, size: CGSize, horizontal: Bool) -> some View {
+        let length = horizontal ? size.width : size.height
+        let boundary = length * split
+        let layout = horizontal ? AnyLayout(HStackLayout(spacing: 0)) : AnyLayout(VStackLayout(spacing: 0))
+        // The grip floats above the PDF. A collapsed pane takes no space, but
+        // the whole 44-point drag target stays inside the presentation.
+        let grip = min(44, length)
+        let center = min(length - grip / 2, max(grip / 2, boundary))
+        return layout {
+            pane(page, notes: notesFirst, length: boundary, horizontal: horizontal)
+            pane(page, notes: !notesFirst, length: length - boundary, horizontal: horizontal)
         }
+        .frame(width: size.width, height: size.height)
+        .overlay {
+            ZStack {
+                if split > 0 && split < 1 {
+                    Color.gray.frame(width: horizontal ? 1 : nil, height: horizontal ? nil : 1)
+                }
+                Capsule()
+                    .fill(.white)
+                    .frame(width: horizontal ? 4 : 36, height: horizontal ? 36 : 4)
+                    .padding(5)
+                    .background(.black.opacity(0.65), in: Capsule())
+            }
+            .frame(width: horizontal ? grip : size.width, height: horizontal ? size.height : grip)
+            .contentShape(Rectangle())
+            .gesture(DragGesture(minimumDistance: 5, coordinateSpace: .named("presenterSpread"))
+                .onChanged { drag in
+                    guard length > 0 else { return }
+                    let position = horizontal ? drag.location.x : drag.location.y
+                    let fraction = position / length
+                    if fraction <= 0.10 { split = 0 }
+                    else if fraction >= 0.90 { split = 1 }
+                    else { split = fraction }
+                })
+            .onTapGesture(count: 2) { split = 0.5 }
+            .accessibilityElement()
+            .accessibilityIdentifier("presentationDivider")
+            .accessibilityLabel(horizontal ? "Left pane width" : "Top pane height")
+            .accessibilityValue("\(Int((split * 100).rounded())) percent")
+            .accessibilityAdjustableAction { direction in
+                let ticks = (split * 10).rounded() + (direction == .increment ? 1 : -1)
+                split = min(1, max(0, ticks / 10))
+            }
+            .accessibilityAction(named: "Equal panes") { split = 0.5 }
+            .position(x: horizontal ? center : size.width / 2, y: horizontal ? size.height / 2 : center)
+        }
+        .coordinateSpace(name: "presenterSpread")
+    }
+
+    private func pane(_ page: PDFPage, notes: Bool, length: CGFloat, horizontal: Bool) -> some View {
+        PagePane(page: page, notes: notes, step: step)
+            .accessibilityLabel(notes ? "Speaker notes" : "Slide")
+            .accessibilityIdentifier(notes ? "speakerNotes" : "currentSlide")
+            .accessibilityAction { step(1) }
+            .accessibilityAction(named: "Go back") { step(-1) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
+            .frame(width: horizontal ? length : nil, height: horizontal ? nil : length)
+            .background(Color(white: notes ? 0.09 : 0.04))
+            .clipped()
+            .allowsHitTesting(length > 0)
+            .accessibilityHidden(length == 0)
     }
 
     private func step(_ direction: Int) {
@@ -167,19 +201,22 @@ struct Presenter: View {
 private struct PagePane: UIViewRepresentable {
     let page: PDFPage
     let notes: Bool
+    let step: (Int) -> Void
 
     func makeUIView(context: Context) -> HalfPageView {
         HalfPageView(frame: .zero)
     }
 
     func updateUIView(_ view: HalfPageView, context: Context) {
+        view.step = step
         view.show(page, notes: notes)
     }
 }
 
 /// Draw one half of the current spread without changing the original PDF's crop boxes.
-/// The notes can be zoomed and panned independently. Only the current page is retained.
+/// Each pane zooms and pans independently. Only the current page is retained.
 private final class HalfPageView: UIScrollView, UIScrollViewDelegate {
+    var step: ((Int) -> Void)?
     private let surface = PageSurface()
     private var lastSize: CGSize = .zero
 
@@ -195,7 +232,18 @@ private final class HalfPageView: UIScrollView, UIScrollViewDelegate {
         addSubview(surface)
         let reset = UITapGestureRecognizer(target: self, action: #selector(toggleZoom))
         reset.numberOfTapsRequired = 2
-        surface.addGestureRecognizer(reset)
+        addGestureRecognizer(reset)
+        let advance = UITapGestureRecognizer(target: self, action: #selector(tapSlide))
+        advance.require(toFail: reset)
+        addGestureRecognizer(advance)
+
+        // Reserve one-finger horizontal drags for navigation only at fit scale.
+        // Pinching and zoomed scrolling stay with UIScrollView.
+        let turn = UIPanGestureRecognizer(target: self, action: #selector(turnPage(_:)))
+        turn.maximumNumberOfTouches = 1
+        addGestureRecognizer(turn)
+        panGestureRecognizer.require(toFail: turn)
+        pageTurn = turn
     }
 
     required init?(coder: NSCoder) { fatalError("Use init(frame:)") }
@@ -204,8 +252,7 @@ private final class HalfPageView: UIScrollView, UIScrollViewDelegate {
         guard surface.page !== page || surface.notes != notes else { return }
         surface.page = page
         surface.notes = notes
-        isUserInteractionEnabled = notes
-        maximumZoomScale = notes ? 5 : 1
+        maximumZoomScale = 5
         lastSize = .zero
         setNeedsLayout()
         surface.setNeedsDisplay()
@@ -217,10 +264,12 @@ private final class HalfPageView: UIScrollView, UIScrollViewDelegate {
         guard size != lastSize, size.width > 0, size.height > 0, let page = surface.page else { return }
         lastSize = size
         setZoomScale(1, animated: false)
+        accessibilityValue = "100%"
         let box = page.bounds(for: .cropBox)
         guard box.width > 0, box.height > 0 else { return }
         let ratio = (box.width * 0.5) / box.height
         let w = min(size.width, size.height * ratio)
+        surface.contentScaleFactor = traitCollection.displayScale
         surface.frame = CGRect(x: 0, y: 0, width: w, height: w / ratio)
         contentSize = surface.frame.size
         contentOffset = .zero
@@ -235,8 +284,30 @@ private final class HalfPageView: UIScrollView, UIScrollViewDelegate {
     func viewForZooming(in scrollView: UIScrollView) -> UIView? { surface }
     func scrollViewDidZoom(_ scrollView: UIScrollView) { centerPage() }
     func scrollViewDidEndZooming(_ scrollView: UIScrollView, with view: UIView?, atScale scale: CGFloat) {
+        accessibilityValue = "\(Int((scale * 100).rounded()))%"
         surface.contentScaleFactor = traitCollection.displayScale * min(scale, 2)
         surface.setNeedsDisplay()
+    }
+
+    private weak var pageTurn: UIPanGestureRecognizer?
+
+    override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
+        if let turn = pageTurn, gestureRecognizer === turn {
+            let velocity = turn.velocity(in: self)
+            return zoomScale <= 1.01 && !isZooming && abs(velocity.x) > abs(velocity.y)
+        }
+        return super.gestureRecognizerShouldBegin(gestureRecognizer)
+    }
+
+    @objc private func turnPage(_ gesture: UIPanGestureRecognizer) {
+        guard gesture.state == .ended, zoomScale <= 1.01, !isZooming else { return }
+        let delta = gesture.translation(in: self)
+        guard abs(delta.x) >= 30, abs(delta.x) > abs(delta.y) else { return }
+        step?(delta.x < 0 ? 1 : -1)
+    }
+
+    @objc private func tapSlide() {
+        if !surface.notes && zoomScale <= 1.01 { step?(1) }
     }
 
     @objc private func toggleZoom(_ gesture: UITapGestureRecognizer) {
