@@ -45,6 +45,41 @@ final class DuoTests: XCTestCase {
         XCTAssertGreaterThan(Int(pixel[1]) - Int(pixel[0]), 6, "Notes should reach the far edge")
     }
 
+    @MainActor
+    private func checkEditorLayouts(_ app: XCUIApplication) {
+        func element(_ id: String) -> XCUIElement { app.descendants(matching: .any)[id].firstMatch }
+        func choose(_ name: String) {
+            element("workspaceLayout").tap()
+            let option = app.buttons[name].firstMatch
+            XCTAssertTrue(option.waitForExistence(timeout: 5))
+            option.tap()
+        }
+        let grip = element("workspaceDivider")
+        let editor = element("sourceEditor")
+        let preview = app.buttons["toggleEditor"].firstMatch
+        choose("Stacked")
+        XCTAssertTrue(grip.waitForExistence(timeout: 5))
+        XCTAssertLessThan(editor.frame.midY, grip.frame.midY)
+        XCTAssertLessThan(grip.frame.midY, preview.frame.midY)
+        let start = grip.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+        let originalY = grip.frame.midY
+        start.press(forDuration: 0.15, thenDragTo: start.withOffset(CGVector(dx: 0, dy: 50)))
+        XCTAssertGreaterThan(grip.frame.midY, originalY + 20)
+        capture("StackedEditor", app: app)
+        grip.doubleTap()
+        XCTAssertEqual(grip.frame.midY, originalY, accuracy: 3)
+        app.buttons["toggleEditor"].firstMatch.tap()
+        XCTAssertFalse(grip.exists && grip.isHittable)
+        app.buttons["toggleEditor"].firstMatch.tap()
+        app.buttons["toggleFocus"].firstMatch.tap()
+        choose("Side by Side")
+        XCTAssertLessThan(editor.frame.midX, grip.frame.midX)
+        XCTAssertLessThan(grip.frame.midX, preview.frame.midX)
+        capture("SideBySideFocus", app: app)
+        app.buttons["toggleFocus"].firstMatch.tap()
+        choose("Automatic")
+    }
+
     // This test also runs on Duo runtimes that cannot automate hinge changes.
     @MainActor
     func testPresenterGestures() throws {
@@ -61,6 +96,7 @@ final class DuoTests: XCTestCase {
             XCTFail("Missing spread")
             return
         }
+        checkEditorLayouts(app)
         show.tap()
         let divider = element("presentationDivider")
         guard divider.waitForExistence(timeout: 10) else {
@@ -124,6 +160,16 @@ final class DuoTests: XCTestCase {
         divider.doubleTap()
         XCTAssertEqual(extent(notes.frame), extent(slide.frame), accuracy: 2)
         capture("EqualPanes", app: app)
+
+        let rewind = app.buttons["First slide"].firstMatch
+        XCTAssertFalse(rewind.isEnabled)
+        app.buttons["Next slide"].tap()
+        app.buttons["Next slide"].tap()
+        XCTAssertEqual(position.label, "3/3")
+        rewind.tap()
+        XCTAssertEqual(position.label, "1/3")
+        XCTAssertTrue(app.buttons["Pause timer"].isHittable)
+        XCTAssertFalse(rewind.isEnabled)
 
         func selectLayout(_ choice: String) {
             element("presentationLayout").tap()

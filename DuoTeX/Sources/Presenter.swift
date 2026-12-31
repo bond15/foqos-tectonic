@@ -37,35 +37,13 @@ struct TalkClock {
     }
 }
 
-private enum PresenterLayout: String, CaseIterable {
-    case automatic = "Automatic"
-    case sideBySide = "Side by Side"
-    case stacked = "Stacked"
-
-    func usesColumns(in size: CGSize) -> Bool {
-        switch self {
-        case .automatic: return size.width >= 560 || size.width > size.height
-        case .sideBySide: return true
-        case .stacked: return false
-        }
-    }
-
-    var icon: String {
-        switch self {
-        case .automatic: return "rectangle.3.group"
-        case .sideBySide: return "rectangle.split.2x1"
-        case .stacked: return "rectangle.split.1x2"
-        }
-    }
-}
-
 struct Presenter: View {
     let deck: Presentation
     let onClose: (Int) -> Void
     @State private var index: Int
     @State private var split: CGFloat = 0.5
     @State private var timer = TalkClock()
-    @AppStorage("presentation.layout") private var paneLayout: PresenterLayout = .automatic
+    @AppStorage("presentation.layout") private var paneLayout: PaneLayout = .automatic
     @AppStorage("presentation.notesFirst") private var notesFirst = true
     @State private var wasIdleDisabled = false
     @Environment(\.scenePhase) private var scenePhase
@@ -82,7 +60,7 @@ struct Presenter: View {
     var body: some View {
         VStack(spacing: 0) {
             GeometryReader { geometry in
-                let horizontal = paneLayout.usesColumns(in: geometry.size)
+                let horizontal = paneLayout.presenterUsesColumns(in: geometry.size)
                 if let page = deck.document.page(at: index) {
                     spread(page, size: geometry.size, horizontal: horizontal)
                 }
@@ -178,22 +156,6 @@ struct Presenter: View {
         index = next
     }
 
-    private var layoutMenu: some View {
-        Menu {
-            Picker("Split layout", selection: $paneLayout) {
-                ForEach(PresenterLayout.allCases, id: \.self) { choice in
-                    Label(choice.rawValue, systemImage: choice.icon).tag(choice)
-                }
-            }
-            .pickerStyle(.inline)
-        } label: {
-            symbol(paneLayout == .stacked ? "rectangle.split.1x2" : "rectangle.split.2x1")
-        }
-        .accessibilityLabel("Split layout")
-        .accessibilityValue(paneLayout.rawValue)
-        .accessibilityIdentifier("presentationLayout")
-    }
-
     private var controls: some View {
         HStack(spacing: 0) {
             Button { onClose(index) } label: { symbol("xmark") }
@@ -203,7 +165,7 @@ struct Presenter: View {
                 symbol(paneLayout == .stacked ? "arrow.up.arrow.down" : "arrow.left.arrow.right")
             }
             .accessibilityLabel("Swap panes")
-            layoutMenu
+            PaneLayoutMenu(selection: $paneLayout, identifier: "presentationLayout")
             Spacer(minLength: 0)
             Button { timer.toggle(at: now) } label: {
                 HStack(spacing: 5) {
@@ -222,6 +184,9 @@ struct Presenter: View {
             Button { timer = TalkClock() } label: { symbol("arrow.counterclockwise") }
                 .accessibilityLabel("Reset timer")
             Spacer(minLength: 0)
+            Button { index = 0 } label: { symbol("backward.end.fill") }
+                .disabled(index == 0)
+                .accessibilityLabel("First slide")
             Button { step(-1) } label: { symbol("chevron.left") }
                 .disabled(index == 0)
                 .accessibilityLabel("Previous slide")

@@ -13,6 +13,7 @@ struct ContentView: View {
     @State private var focused = false
     @State private var presentation: Presentation?
     @State private var preview = PreviewPosition()
+    @AppStorage("workspace.layout") private var workspaceLayout: PaneLayout = .automatic
     @SceneStorage("workspace.split") private var split: Double = 0.50
     @SceneStorage("workspace.hideSource") private var hideSource = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -27,64 +28,7 @@ struct ContentView: View {
                 Divider()
             }
             GeometryReader { geometry in
-                let width = geometry.size.width
-                let wide = width >= 600
-                let showingEditor = wide ? !hideSource : !compactPreview
-                let showingPDF = wide || compactPreview
-                let editorWidth = wide ? max(0, width * CGFloat(split) - 9) : width
-                let pdfWidth = wide && showingEditor ? max(0, width - editorWidth - 18) : width
-
-                VStack(spacing: 0) {
-                    if !wide && !focused {
-                        Picker("Workspace", selection: $compactPreview) {
-                            Text("Source").tag(false)
-                            Text("PDF").tag(true)
-                        }
-                        .pickerStyle(.segmented)
-                        .padding(8)
-                    }
-                    HStack(spacing: 0) {
-                        // Keep both views mounted. Cropping the outer frame leaves
-                        // the editor selection and scroll offset in the same view.
-                        sourcePane
-                            .frame(width: editorWidth)
-                            .frame(width: showingEditor ? editorWidth : 0, alignment: .leading)
-                            .clipped()
-                            .accessibilityHidden(!showingEditor)
-                            .allowsHitTesting(showingEditor)
-                        ZStack {
-                            Color(uiColor: .secondarySystemBackground)
-                            Capsule().fill(.secondary).frame(width: 4, height: 34)
-                        }
-                        .frame(width: wide && showingEditor ? 18 : 0)
-                        .clipped()
-                        .contentShape(Rectangle())
-                        .gesture(DragGesture(coordinateSpace: .named("workspace")).onChanged {
-                            guard width >= 600, !hideSource else { return }
-                            split = min(0.72, max(0.28, Double($0.location.x / width)))
-                        })
-                        .accessibilityElement()
-                        .accessibilityLabel("Source width")
-                        .accessibilityValue("\(Int(split * 100)) percent")
-                        .accessibilityAdjustableAction { direction in
-                            split = min(0.72, max(0.28, split + (direction == .increment ? 0.05 : -0.05)))
-                        }
-                        .accessibilityHidden(!wide || !showingEditor)
-                        previewPane(compactLayout: !wide)
-                            .frame(width: pdfWidth)
-                            .frame(width: showingPDF ? pdfWidth : 0, alignment: .trailing)
-                            .clipped()
-                            .allowsHitTesting(showingPDF)
-                            .accessibilityHidden(!showingPDF)
-                    }
-                    .coordinateSpace(name: "workspace")
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    if focused { focusBar(wide: wide) }
-                }
-                .onChange(of: showingEditor) { visible in
-                    if !visible { searching = false; editing = false }
-                }
+                workspace(in: geometry.size)
             }
             if !focused {
                 Divider()
@@ -108,6 +52,10 @@ struct ContentView: View {
                 presentation = nil
                 preview.seek(last)
             }
+        }
+        .onChange(of: workspaceLayout) { _ in
+            hideSource = false
+            if editing { compactPreview = false }
         }
         .onChange(of: store.project) { _ in
             focused = false
@@ -142,6 +90,84 @@ struct ContentView: View {
                 } }
             }
         }
+    }
+
+    private func workspace(in size: CGSize) -> some View {
+        // Automatic keeps the original source/PDF tabs on a small screen.
+        let tabs = workspaceLayout == .automatic && size.width < 600
+        let stacked = workspaceLayout == .stacked
+        let showingEditor = tabs ? !compactPreview : !hideSource
+        let showingPDF = !tabs || compactPreview
+        let divided = showingEditor && showingPDF
+        let length = stacked ? size.height : size.width
+        let grip = min(18, length)
+        let source = tabs ? length : max(0, length * CGFloat(split) - grip / 2)
+        let pdf = divided ? max(0, length - source - grip) : length
+        let panes = stacked ? AnyLayout(VStackLayout(spacing: 0)) : AnyLayout(HStackLayout(spacing: 0))
+
+        return VStack(spacing: 0) {
+            if tabs && !focused {
+                Picker("Workspace", selection: $compactPreview) {
+                    Text("Source").tag(false)
+                    Text("PDF").tag(true)
+                }
+                .pickerStyle(.segmented)
+                .padding(8)
+            }
+            panes {
+                // Keep the editor and PDF mounted when the axis or visibility changes.
+                sourcePane
+                    .frame(width: stacked ? nil : source, height: stacked ? source : nil)
+                    .frame(width: stacked ? nil : (showingEditor ? source : 0),
+                           height: stacked ? (showingEditor ? source : 0) : nil, alignment: .topLeading)
+                    .clipped()
+                    .accessibilityHidden(!showingEditor)
+                    .allowsHitTesting(showingEditor)
+                workspaceDivider(stacked: stacked, length: length, thickness: divided ? grip : 0)
+                previewPane(compactLayout: tabs)
+                    .frame(width: stacked ? nil : pdf, height: stacked ? pdf : nil)
+                    .frame(width: stacked ? nil : (showingPDF ? pdf : 0), alignment: .trailing)
+                    .clipped()
+                    .allowsHitTesting(showingPDF)
+                    .accessibilityHidden(!showingPDF)
+            }
+            .coordinateSpace(name: "workspace")
+        }
+        .overlay(alignment: .bottomTrailing) {
+            if focused { focusBar(showTabs: tabs) }
+        }
+        .onChange(of: showingEditor) { visible in
+            if !visible { searching = false; editing = false }
+        }
+    }
+
+    private func workspaceDivider(stacked: Bool, length: CGFloat, thickness: CGFloat) -> some View {
+        ZStack {
+            Color(uiColor: .secondarySystemBackground)
+            Capsule().fill(.secondary).frame(width: stacked ? 34 : 4, height: stacked ? 4 : 34)
+        }
+        .frame(width: stacked ? nil : thickness, height: stacked ? thickness : nil)
+        .clipped()
+        .contentShape(Rectangle())
+        .gesture(DragGesture(coordinateSpace: .named("workspace")).onChanged { drag in
+            guard thickness > 0, length > 0 else { return }
+            let point = stacked ? drag.location.y : drag.location.x
+            split = min(0.72, max(0.28, Double(point / length)))
+        })
+        .onTapGesture(count: 2) { split = 0.5 }
+        .allowsHitTesting(thickness > 0)
+        .accessibilityElement()
+        .accessibilityIdentifier("workspaceDivider")
+        .accessibilityLabel(stacked ? "Source height" : "Source width")
+        .accessibilityValue("\(Int((split * 100).rounded())) percent")
+        .accessibilityAdjustableAction { direction in
+            split = min(0.72, max(0.28, split + (direction == .increment ? 0.05 : -0.05)))
+        }
+        .accessibilityHidden(thickness == 0)
+    }
+
+    private var workspaceMenu: some View {
+        PaneLayoutMenu(selection: $workspaceLayout, identifier: "workspaceLayout")
     }
 
     private func compile() {
@@ -191,7 +217,7 @@ struct ContentView: View {
         }
     }
 
-    private func focusBar(wide: Bool) -> some View {
+    private func focusBar(showTabs: Bool) -> some View {
         HStack(spacing: 2) {
             if store.diagnostic != nil {
                 Button { showLog = true } label: {
@@ -199,7 +225,8 @@ struct ContentView: View {
                         .frame(width: 38, height: 42)
                 }.accessibilityLabel("Build log")
             }
-            if !wide {
+            workspaceMenu
+            if showTabs {
                 Button {
                     editing = false
                     compactPreview.toggle()
@@ -263,6 +290,7 @@ struct ContentView: View {
             .disabled(store.compiling)
             .accessibilityIdentifier("projectMenu")
             Spacer(minLength: 2)
+            workspaceMenu
             focusButton
             if !store.selected.isEmpty {
                 Button {
